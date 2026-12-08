@@ -13,11 +13,10 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write
+      id-token: write   # NuGet Trusted Publishing: short-lived key, no stored secret
     defaults:
       run:
         working-directory: xrmtoolbox
-    env:
-      NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
     steps:
       - uses: actions/checkout@v4
 
@@ -58,7 +57,14 @@ jobs:
             echo "created=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Publish to NuGet (new release, when the NUGET_API_KEY secret exists)
-        if: steps.release.outputs.created == 'true' && env.NUGET_API_KEY != ''
+      - name: NuGet login (Trusted Publishing)
+        id: nuget
+        if: steps.release.outputs.created == 'true'
+        uses: NuGet/login@v1
+        with:
+          user: KarthikIthakota
+
+      - name: Publish to NuGet
+        if: steps.release.outputs.created == 'true'
         shell: bash
-        run: dotnet nuget push out/*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
+        run: dotnet nuget push out/*.nupkg --api-key "${{ steps.nuget.outputs.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json --skip-duplicate
