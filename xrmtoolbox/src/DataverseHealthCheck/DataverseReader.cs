@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Security;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
@@ -37,21 +36,21 @@ namespace DataverseHealthCheck
             catch (Exception) { return ""; }
         }
 
-        public EnvironmentSnapshot Read(bool steps, bool keys, bool unmanaged)
+        public const string MicrosoftKeyToken = "31bf3856ad364e35";
+
+        public EnvironmentSnapshot Read(bool steps, bool keys, bool unmanaged, bool isProduction)
         {
-            var s = new EnvironmentSnapshot();
-            if (steps)
-            {
-                Safe("plugin steps", () => s.Steps = ReadSteps());
-                Safe("plugin assemblies", () => s.Assemblies = ScanAssemblies(s.Steps));
-            }
+            var s = new EnvironmentSnapshot { IsProduction = isProduction };
+            Safe("publishers", () => s.Prefixes = ReadPrefixes());
+            if (steps || unmanaged) Safe("plugin steps", () => s.Steps = ReadSteps());
+            if (steps) Safe("plugin assemblies", () => s.Assemblies = ScanAssemblies(s.Steps));
             List<EntityMetadata> metadata = null;
             if (keys || unmanaged) Safe("table metadata", () => metadata = ReadMetadata());
             if (keys && metadata != null) s.Tables = ToTables(metadata);
             if (unmanaged)
             {
                 Safe("solutions", () => s.Solutions = ReadUnmanagedSolutions());
-                Safe("unmanaged components", () => s.UnmanagedComponents = ReadUnmanagedComponents(metadata));
+                Safe("unmanaged components", () => s.UnmanagedComponents = ReadUnmanagedComponents(metadata, s.Prefixes, s.Steps));
             }
             return s;
         }
@@ -62,6 +61,22 @@ namespace DataverseHealthCheck
             catch (Exception ex) { Warnings.Add("Could not read " + area + ": " + ex.Message); }
         }
 
+        // ------------------------------------------------------------------ scope
+        /// <summary>Prefixes of publishers that aren't Microsoft's, so built-in components don't flood the report.</summary>
+        List<string> ReadPrefixes()
+        {
+            var q = new QueryExpression("publisher") { ColumnSet = new ColumnSet("uniquename", "friendlyname", "customizationprefix") };
+            return _service.RetrieveMultiple(q).Entities
+                .Where(e => !string.IsNullOrEmpty(e.GetAttributeValue<string>("customizationprefix")))
+                .Where(e =>
+                {
+                    var names = ((e.GetAttributeValue<string>("uniquename") ?? "") + " " + (e.GetAttributeValue<string>("friendlyname") ?? "")).ToLowerInvariant();
+                    return !HealthRules.MicrosoftPublisherWords.Any(w => names.Contains(w));
+                })
+                .Select(e => e.GetAttributeValue<string>("customizationprefix").ToLowerInvariant())
+                .Distinct().OrderBy(p => p).ToList();
+        }
+
         // ------------------------------------------------------------------ steps
         List<StepInfo> ReadSteps()
         {
@@ -69,7 +84,7 @@ namespace DataverseHealthCheck
             const string fetch = @"<fetch page='{0}' count='5000'>
   <entity name='sdkmessageprocessingstep'>
     <attribute name='sdkmessageprocessingstepid' /><attribute name='name' /><attribute name='mode' />
-    <attribute name='stage' /><attribute name='filteringattributes' /><attribute name='eventhandler' />
+    <attribute name='stage' /><attribute name='filteringattributes' /><attribute name='eventhandler' /><attribute name='ismanaged' />
     <filter>
       <condition attribute='statecode' operator='eq' value='0' />
       <condition attribute='customizationlevel' operator='eq' value='1' />
@@ -93,11 +108,13 @@ namespace DataverseHealthCheck
                     Table = Aliased(e, "flt.primaryobjecttypecode") as string ?? "(any)",
                     HandlerType = handler == null ? "" : handler.LogicalName,
                     HandlerId = handler == null ? Guid.Empty : handler.Id,
-                    HandlerName = handler == null ? "" : handler.Name
+                    HandlerName = handler == null ? "" : handler.Name,
+                    IsManaged = e.GetAttributeValue<bool>("ismanaged")
                 });
             }
 
             var types = ReadPluginTypes();
+            var signed = ReadMicrosoftSignedAssemblies();
             var endpoints = ReadEndpoints();
             foreach (var step in steps)
             {
@@ -105,6 +122,7 @@ namespace DataverseHealthCheck
                 if (step.HandlerType == "plugintype" && types.TryGetValue(step.HandlerId, out t))
                 {
                     step.HandlerName = t.Item1; step.AssemblyId = t.Item2; step.AssemblyName = t.Item3;
+                    step.IsMicrosoftSigned = signed.Contains(t.Item2);
                 }
                 Tuple<string, string> ep;
                 if (step.HandlerType == "serviceendpoint" && endpoints.TryGetValue(step.HandlerId, out ep))
@@ -130,6 +148,13 @@ namespace DataverseHealthCheck
                 map[e.Id] = Tuple.Create(e.GetAttributeValue<string>("typename"), asm == null ? Guid.Empty : asm.Id, Aliased(e, "asm.name") as string ?? "");
             }
             return map;
+        }
+
+        HashSet<Guid> ReadMicrosoftSignedAssemblies()
+        {
+            var q = new QueryExpression("pluginassembly") { ColumnSet = new ColumnSet("publickeytoken") };
+            q.Criteria.AddCondition("publickeytoken", ConditionOperator.Equal, MicrosoftKeyToken);
+            return new HashSet<Guid>(RetrieveAll(q).Select(e => e.Id));
         }
 
         Dictionary<Guid, Tuple<string, string>> ReadEndpoints()
@@ -172,7 +197,7 @@ namespace DataverseHealthCheck
                         result.Evidence = AssemblyScanner.Scan(content);
                     }
                 }
-                catch (Exception ex) when (!(ex is SecurityException))
+                catch (Exception ex)
                 {
                     Warnings.Add("Could not read assembly " + step.AssemblyName + ": " + ex.Message);
                 }
@@ -278,27 +303,32 @@ namespace DataverseHealthCheck
             return solutions.Select(s => s.Info).ToList();
         }
 
-        List<UnmanagedComponent> ReadUnmanagedComponents(List<EntityMetadata> metadata)
+        List<UnmanagedComponent> ReadUnmanagedComponents(List<EntityMetadata> metadata, List<string> prefixes, List<StepInfo> steps)
         {
             _progress("Looking for unmanaged components...");
             var list = new List<UnmanagedComponent>();
 
+            // Only the customer's own tables, columns and web resources (by publisher prefix):
+            // Microsoft ships many of its own as unmanaged, and they are not the customer's to fix.
             if (metadata != null)
             {
-                foreach (var m in metadata.Where(m => m.IsCustomEntity == true && m.IsManaged == false))
+                foreach (var m in metadata.Where(m => m.IsCustomEntity == true && m.IsManaged == false && HealthRules.IsMine(m.LogicalName, prefixes)))
                     list.Add(new UnmanagedComponent { ComponentType = "Table", Name = m.LogicalName, Table = m.LogicalName });
                 foreach (var m in metadata.Where(m => !(m.IsCustomEntity == true && m.IsManaged == false)))
-                    foreach (var a in (m.Attributes ?? new AttributeMetadata[0]).Where(a => a.IsCustomAttribute == true && a.IsManaged == false && string.IsNullOrEmpty(a.AttributeOf)))
+                    foreach (var a in (m.Attributes ?? new AttributeMetadata[0]).Where(a => a.IsCustomAttribute == true && a.IsManaged == false && string.IsNullOrEmpty(a.AttributeOf) && HealthRules.IsMine(a.LogicalName, prefixes)))
                         list.Add(new UnmanagedComponent { ComponentType = "Column", Name = a.LogicalName, Table = m.LogicalName });
             }
 
             AddUnmanaged(list, "Form", "systemform", "name", "objecttypecode");
             AddUnmanaged(list, "View", "savedquery", "name", "returnedtypecode");
-            AddUnmanaged(list, "Web resource", "webresource", "name", null);
-            AddUnmanaged(list, "Plugin assembly", "pluginassembly", "name", null);
+            AddUnmanaged(list, "Web resource", "webresource", "name", null, null, name => HealthRules.IsMine(name, prefixes));
+            AddUnmanaged(list, "Plugin assembly", "pluginassembly", "name", null, q => q.Criteria.AddCondition("publickeytoken", ConditionOperator.NotEqual, MicrosoftKeyToken));
             AddUnmanaged(list, "Model-driven app", "appmodule", "name", null);
             AddUnmanaged(list, "Security role", "role", "name", null, q => q.Criteria.AddCondition("parentroleid", ConditionOperator.Null));
-            AddUnmanaged(list, "Plugin step", "sdkmessageprocessingstep", "name", null, q => q.Criteria.AddCondition("customizationlevel", ConditionOperator.Equal, 1));
+
+            // Plugin steps come from the step list already read, so Microsoft-signed and first-party steps are excluded.
+            foreach (var step in (steps ?? new List<StepInfo>()).Where(st => !st.IsManaged && !HealthRules.IsMicrosoft(st)))
+                list.Add(new UnmanagedComponent { ComponentType = "Plugin step", Name = step.Name, Table = step.Table });
 
             Safe("processes", () =>
             {
@@ -311,7 +341,7 @@ namespace DataverseHealthCheck
             return list;
         }
 
-        void AddUnmanaged(List<UnmanagedComponent> list, string kind, string entity, string nameColumn, string tableColumn, Action<QueryExpression> extra = null)
+        void AddUnmanaged(List<UnmanagedComponent> list, string kind, string entity, string nameColumn, string tableColumn, Action<QueryExpression> extra = null, Func<string, bool> include = null)
         {
             Safe(kind.ToLowerInvariant() + "s", () =>
             {
@@ -319,7 +349,7 @@ namespace DataverseHealthCheck
                 var q = new QueryExpression(entity) { ColumnSet = columns };
                 q.Criteria.AddCondition("ismanaged", ConditionOperator.Equal, false);
                 if (extra != null) extra(q);
-                foreach (var e in RetrieveAll(q))
+                foreach (var e in RetrieveAll(q).Where(x => include == null || include(x.GetAttributeValue<string>(nameColumn))))
                     list.Add(new UnmanagedComponent
                     {
                         ComponentType = kind,

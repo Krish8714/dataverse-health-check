@@ -1,7 +1,7 @@
-First release.
+Fixes from the first real-environment test (LoanHub Lab).
 
-- Four read-only checks: filtering attributes, synchronous external calls, alternate keys, unmanaged customizations
-- Health score, a fix for every finding, CSV export
-- Plugin packages are scanned as well as classic assemblies
+- Only your components are reported: the tool now reads your publisher prefixes and skips Microsoft-signed assemblies, the same way the Python version does. Before, Microsoft's built-in plugin steps (30,000+ in a real environment), web resources and tables such as `agentmemory` were counted.
+- New **Production environment** option: unmanaged customizations count against the score only when you scan test or production. In dev they are listed as Info.
+- Your prefixes are shown next to the score.
 
-Install manually: copy `DataverseHealthCheck.dll` to `%AppData%\MscrmTools\XrmToolBox\Plugins`, unblock it, restart XrmToolBox.
+Install manually: copy `DataverseHealthCheck.dll` to `%AppData%\MscrmTools\XrmToolBox\Plugins` (replace the old one), unblock it, restart XrmToolBox.

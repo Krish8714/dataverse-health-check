@@ -18,8 +18,8 @@ namespace DataverseHealthCheck
             var all = new List<Finding>();
             all.AddRange(FilteringAttributes(s.Steps));
             all.AddRange(SyncExternalCalls(s.Steps, s.Assemblies));
-            all.AddRange(AlternateKeys(s.Tables));
-            all.AddRange(UnmanagedCustomizations(s.Solutions, s.UnmanagedComponents));
+            all.AddRange(AlternateKeys(s.Tables, s.Prefixes));
+            all.AddRange(UnmanagedCustomizations(s.Solutions, s.UnmanagedComponents, s.IsProduction));
             return Sort(all);
         }
 
@@ -31,7 +31,8 @@ namespace DataverseHealthCheck
         /// <summary>Microsoft first-party code is out of the customer's control, so it is not reported.</summary>
         public static bool IsMicrosoft(StepInfo step)
         {
-            return StartsWithAny(step.AssemblyName, "Microsoft.", "Msdyn", "msdyn", "Microsoft.Dynamics")
+            return step.IsMicrosoftSigned
+                || StartsWithAny(step.AssemblyName, "Microsoft.", "Msdyn", "msdyn", "Microsoft.Dynamics")
                 || StartsWithAny(step.HandlerName, "Microsoft.", "Microsoft.Dynamics");
         }
 
@@ -138,6 +139,17 @@ namespace DataverseHealthCheck
 
         static readonly string[] KeyableTypes = { "String", "Integer", "BigInt", "Decimal" };
 
+        /// <summary>Publishers whose names say they are Microsoft's (same list as dvhealth.py).</summary>
+        public static readonly string[] MicrosoftPublisherWords = { "microsoft", "dynamics 365", "dynamics365", "adxstudio", "firstparty" };
+
+        /// <summary>True when a schema name starts with one of the customer's prefixes, e.g. lh_loan.</summary>
+        public static bool IsMine(string name, IEnumerable<string> prefixes)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            var lower = name.ToLowerInvariant();
+            return prefixes.Any(p => !string.IsNullOrEmpty(p) && lower.StartsWith(p.ToLowerInvariant() + "_", StringComparison.Ordinal));
+        }
+
         public static bool LooksLikeExternalId(string logicalName)
         {
             if (string.IsNullOrEmpty(logicalName)) return false;
@@ -146,12 +158,14 @@ namespace DataverseHealthCheck
             return ExternalIdPattern.IsMatch(suffix);
         }
 
-        public static List<Finding> AlternateKeys(IEnumerable<TableInfo> tables)
+        public static List<Finding> AlternateKeys(IEnumerable<TableInfo> tables, IEnumerable<string> prefixes)
         {
             var result = new List<Finding>();
+            var mine = prefixes.ToList();
             foreach (var t in tables)
             {
-                foreach (var key in t.Keys)
+                var tableIsMine = IsMine(t.LogicalName, mine);
+                foreach (var key in t.Keys.Where(k => tableIsMine || IsMine(k.Name, mine)))
                 {
                     if (string.Equals(key.Status, "Failed", StringComparison.OrdinalIgnoreCase))
                     {
@@ -181,7 +195,7 @@ namespace DataverseHealthCheck
                 }
 
                 var keyed = new HashSet<string>(t.Keys.SelectMany(k => k.Columns), StringComparer.OrdinalIgnoreCase);
-                foreach (var col in t.CustomColumns)
+                foreach (var col in t.CustomColumns.Where(c => IsMine(c.Name, mine)))
                 {
                     if (!KeyableTypes.Contains(col.Type)) continue;
                     if (!LooksLikeExternalId(col.Name)) continue;
@@ -209,19 +223,22 @@ namespace DataverseHealthCheck
                 || (uniqueName ?? "").StartsWith("Cr", StringComparison.Ordinal) && (uniqueName ?? "").Length == 7 && (uniqueName ?? "").Substring(2).All(char.IsLetterOrDigit) && (uniqueName ?? "").Substring(2).Any(char.IsDigit);
         }
 
-        public static List<Finding> UnmanagedCustomizations(IEnumerable<SolutionInfo> solutions, IEnumerable<UnmanagedComponent> components)
+        public static List<Finding> UnmanagedCustomizations(IEnumerable<SolutionInfo> solutions, IEnumerable<UnmanagedComponent> components, bool isProduction)
         {
+            // Unmanaged work is normal in a dev or lab environment; it only costs points in production.
+            var level = isProduction ? Severity.Medium : Severity.Info;
+            var where = isProduction ? "In production, unmanaged changes sit on top of every managed layer and are overwritten or block future upgrades."
+                                     : "Fine in a dev environment; in test or production it means changes were made outside ALM.";
             var result = new List<Finding>();
             foreach (var s in solutions.Where(s => !s.IsManaged && !IsSystemSolution(s.UniqueName)))
             {
                 result.Add(new Finding
                 {
-                    Severity = Severity.Medium,
+                    Severity = level,
                     Check = CheckNames.UnmanagedLayers,
                     Table = "",
                     Component = s.FriendlyName + " (" + s.UniqueName + ")",
-                    Detail = "Unmanaged solution with " + s.ComponentCount + " component" + (s.ComponentCount == 1 ? "" : "s")
-                             + ". In production, unmanaged changes sit on top of every managed layer and are overwritten or block future upgrades.",
+                    Detail = "Unmanaged solution with " + s.ComponentCount + " component" + (s.ComponentCount == 1 ? "" : "s") + ". " + where,
                     Fix = "Make the change in Dev, ship it in a managed solution, then remove the unmanaged copy here."
                 });
             }
@@ -231,7 +248,7 @@ namespace DataverseHealthCheck
                 var isFlows = string.Equals(group.Key, "Cloud flow", StringComparison.OrdinalIgnoreCase);
                 result.Add(new Finding
                 {
-                    Severity = isFlows ? Severity.Info : Severity.Medium,
+                    Severity = isFlows ? Severity.Info : level,
                     Check = CheckNames.UnmanagedLayers,
                     Table = "",
                     Component = group.Key + " × " + group.Count(),

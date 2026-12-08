@@ -58,14 +58,21 @@ static class Tests
             new TableInfo { LogicalName = "account", CustomColumns = { new ColumnInfo { Name = "new_erpcustomerid", Type = "String" }, new ColumnInfo { Name = "new_partnerid", Type = "Lookup" } } },
             new TableInfo { LogicalName = "cr505_loan", Keys = { new KeyInfo { Name = "cr505_loannumber_key", Columns = new[] { "cr505_externalid" }, Status = "Active" } },
                             CustomColumns = { new ColumnInfo { Name = "cr505_externalid", Type = "String" } } },
-            new TableInfo { LogicalName = "contact", Keys = { new KeyInfo { Name = "k1", Columns = new[] { "new_a" }, Status = "Failed" }, new KeyInfo { Name = "k2", Columns = new[] { "new_b" }, Status = "Pending" } } }
+            new TableInfo { LogicalName = "contact", Keys = { new KeyInfo { Name = "new_k1", Columns = new[] { "new_a" }, Status = "Failed" }, new KeyInfo { Name = "new_k2", Columns = new[] { "new_b" }, Status = "Pending" }, new KeyInfo { Name = "msdyn_k3", Columns = new[] { "msdyn_c" }, Status = "Failed" } } },
+            // Real false positive from the LoanHub lab: Microsoft's Copilot table, column with no prefix.
+            new TableInfo { LogicalName = "agentmemory", CustomColumns = { new ColumnInfo { Name = "sourceid", Type = "String" } } },
+            new TableInfo { LogicalName = "msdyn_ocsession", CustomColumns = { new ColumnInfo { Name = "msdyn_externalid", Type = "String" } } }
         };
-        var k = HealthRules.AlternateKeys(tables);
+        var prefixes = new[] { "new", "cr505" };
+        var k = HealthRules.AlternateKeys(tables, prefixes);
         Is(k.Count(x => x.Severity == Severity.Medium && x.Component == "new_erpcustomerid") == 1, "keys: ERP id without key is Medium");
         Is(!k.Any(x => x.Component == "new_partnerid"), "keys: lookup column ignored");
         Is(!k.Any(x => x.Table == "cr505_loan"), "keys: keyed external id not reported");
-        Is(k.Count(x => x.Severity == Severity.High && x.Component == "k1") == 1, "keys: failed index is High");
-        Is(k.Count(x => x.Severity == Severity.Info && x.Component == "k2") == 1, "keys: pending index is Info");
+        Is(k.Count(x => x.Severity == Severity.High && x.Component == "new_k1") == 1, "keys: failed index is High");
+        Is(k.Count(x => x.Severity == Severity.Info && x.Component == "new_k2") == 1, "keys: pending index is Info");
+        Is(!k.Any(x => x.Component == "msdyn_k3"), "keys: Microsoft key on a system table ignored");
+        Is(!k.Any(x => x.Table == "agentmemory" || x.Table == "msdyn_ocsession"), "keys: Microsoft tables and unprefixed columns ignored (lab false positive)");
+        Is(HealthRules.IsMine("lh_loan", new[] { "lh" }) && HealthRules.IsMine("LH_Loan", new[] { "lh" }) && !HealthRules.IsMine("lhx_loan", new[] { "lh" }) && !HealthRules.IsMine("sourceid", new[] { "lh" }), "scope: prefix match needs the underscore");
 
         // 4. Unmanaged customizations
         Is(HealthRules.IsSystemSolution("Default") && HealthRules.IsSystemSolution("Active") && HealthRules.IsSystemSolution("Cr8a1f3"), "unmanaged: system solutions recognised");
@@ -73,11 +80,19 @@ static class Tests
         var u = HealthRules.UnmanagedCustomizations(
             new[] { new SolutionInfo { UniqueName = "LoanHubHotfix", FriendlyName = "Hotfix", ComponentCount = 4 }, new SolutionInfo { UniqueName = "Default", FriendlyName = "Default" } },
             new[] { new UnmanagedComponent { ComponentType = "Form", Name = "Main", Table = "account" }, new UnmanagedComponent { ComponentType = "Form", Name = "Quick", Table = "contact" },
-                    new UnmanagedComponent { ComponentType = "Cloud flow", Name = "Notify" } });
+                    new UnmanagedComponent { ComponentType = "Cloud flow", Name = "Notify" } }, true);
         Is(u.Count(x => x.Severity == Severity.Medium && x.Component.Contains("LoanHubHotfix") && x.Detail.Contains("4 components")) == 1, "unmanaged: solution is Medium with count");
         Is(u.Count(x => x.Severity == Severity.Medium && x.Component == "Form × 2") == 1, "unmanaged: forms summarised");
         Is(u.Count(x => x.Severity == Severity.Info && x.Component == "Cloud flow × 1") == 1, "unmanaged: cloud flows are Info");
         Is(u.Count(x => x.Severity == Severity.Info && x.Detail == "Unmanaged form.") == 2, "unmanaged: each form listed as Info");
+        var dev = HealthRules.UnmanagedCustomizations(new[] { new SolutionInfo { UniqueName = "LoanHub", FriendlyName = "LoanHub", ComponentCount = 21 } },
+            new[] { new UnmanagedComponent { ComponentType = "Form", Name = "Main", Table = "lh_loan" } }, false);
+        Is(dev.All(x => x.Severity == Severity.Info), "unmanaged: in a dev environment everything is Info");
+        Is(HealthRules.Score(dev) == 100, "unmanaged: dev environment keeps a full score");
+
+        // Microsoft-signed assemblies are never reported, whatever their name.
+        var signed = Step("Update", 0, null, "SomeFirstParty.Plugins"); signed.IsMicrosoftSigned = true;
+        Is(HealthRules.FilteringAttributes(new[] { signed }).Count == 0, "scope: Microsoft-signed step ignored");
 
         // 5. Assembly scanner on real compiled assemblies
         var dir = Path.Combine(AppContext.BaseDirectory, "fixtures");
@@ -106,7 +121,7 @@ static class Tests
         Is(csv.Contains("\"says \"\"hi\"\", ok\""), "csv: quotes and commas escaped");
 
         // 7. Whole run is sorted by severity
-        var all = HealthRules.RunAll(new EnvironmentSnapshot { Steps = steps.ToList(), Assemblies = scans.ToList(), Tables = tables.ToList() });
+        var all = HealthRules.RunAll(new EnvironmentSnapshot { Steps = steps.ToList(), Assemblies = scans.ToList(), Tables = tables.ToList(), Prefixes = prefixes.ToList() });
         Is(all.Select(x => (int)x.Severity).SequenceEqual(all.Select(x => (int)x.Severity).OrderBy(x => x)), "run: sorted by severity");
 
         Console.WriteLine($"{passed} passed, {failed} failed");

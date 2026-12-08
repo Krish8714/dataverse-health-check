@@ -42,6 +42,9 @@ namespace DataverseHealthCheck
         public string AssemblyName { get; set; }
         public Guid AssemblyId { get; set; }
         public string EndpointKind { get; set; }
+        /// <summary>True when the assembly is signed with Microsoft's public key token.</summary>
+        public bool IsMicrosoftSigned { get; set; }
+        public bool IsManaged { get; set; }
 
         public bool IsSync { get { return Mode == 0; } }
     }
@@ -101,5 +104,8 @@ namespace DataverseHealthCheck
         public List<TableInfo> Tables { get; set; } = new List<TableInfo>();
         public List<SolutionInfo> Solutions { get; set; } = new List<SolutionInfo>();
         public List<UnmanagedComponent> UnmanagedComponents { get; set; } = new List<UnmanagedComponent>();
+        /// <summary>Customization prefixes of non-Microsoft publishers ("lh", "new", "cr09d"...).</summary>
+        public List<string> Prefixes { get; set; } = new List<string>();
+        public bool IsProduction { get; set; }
     }
 }

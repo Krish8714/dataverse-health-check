@@ -11,6 +11,7 @@ using Microsoft.Xrm.Sdk.Query;
 
 class FakeDataverse : IOrganizationService
 {
+    public static readonly Guid AsmMicrosoft = Guid.NewGuid(), TypeMicrosoft = Guid.NewGuid();
     public static readonly Guid AsmCalls = Guid.NewGuid(), AsmLocal = Guid.NewGuid(), TypeCalls = Guid.NewGuid(), TypeLocal = Guid.NewGuid(), Hook = Guid.NewGuid(), Sol = Guid.NewGuid();
     readonly byte[] callsDll, localDll;
     public FakeDataverse(string fixtures) { callsDll = File.ReadAllBytes(Path.Combine(fixtures, "CallsOut.dll")); localDll = File.ReadAllBytes(Path.Combine(fixtures, "LocalOnly.dll")); }
@@ -35,6 +36,10 @@ class FakeDataverse : IOrganizationService
                 "eventhandler", new EntityReference("plugintype", TypeLocal), "msg.name", A("sdkmessage", "name", "Update"), "flt.primaryobjecttypecode", A("sdkmessagefilter", "primaryobjecttypecode", "cr505_loan")));
             list.Add(E("sdkmessageprocessingstep", Guid.NewGuid(), "name", "Loan: score on create", "mode", new OptionSetValue(0), "stage", new OptionSetValue(40),
                 "eventhandler", new EntityReference("plugintype", TypeCalls), "msg.name", A("sdkmessage", "name", "Create"), "flt.primaryobjecttypecode", A("sdkmessagefilter", "primaryobjecttypecode", "cr505_loan")));
+            // Thousands of these exist in a real org: Microsoft-signed, customizationlevel 1, unmanaged.
+            for (int i = 0; i < 500; i++)
+                list.Add(E("sdkmessageprocessingstep", Guid.NewGuid(), "name", "First-party step " + i, "mode", new OptionSetValue(0), "stage", new OptionSetValue(40), "ismanaged", false,
+                    "eventhandler", new EntityReference("plugintype", TypeMicrosoft), "msg.name", A("sdkmessage", "name", "Update"), "flt.primaryobjecttypecode", A("sdkmessagefilter", "primaryobjecttypecode", "account")));
             list.Add(E("sdkmessageprocessingstep", Guid.NewGuid(), "name", "Loan: webhook", "mode", new OptionSetValue(0), "stage", new OptionSetValue(40), "filteringattributes", "cr505_stage",
                 "eventhandler", new EntityReference("serviceendpoint", Hook), "msg.name", A("sdkmessage", "name", "Update"), "flt.primaryobjecttypecode", A("sdkmessagefilter", "primaryobjecttypecode", "cr505_loan")));
         }
@@ -42,6 +47,7 @@ class FakeDataverse : IOrganizationService
         {
             if (!fetch.Query.Contains("page='1'")) return new EntityCollection(list);
             list.Add(E("plugintype", TypeCalls, "typename", "Contoso.Plugins.Score", "pluginassemblyid", new EntityReference("pluginassembly", AsmCalls), "asm.name", A("pluginassembly", "name", "Contoso.Plugins")));
+            list.Add(E("plugintype", TypeMicrosoft, "typename", "Contoso.FirstParty.Thing", "pluginassemblyid", new EntityReference("pluginassembly", AsmMicrosoft), "asm.name", A("pluginassembly", "name", "FirstParty.Plugins")));
             list.Add(E("plugintype", TypeLocal, "typename", "Contoso.Rules.Recalc", "pluginassemblyid", new EntityReference("pluginassembly", AsmLocal), "asm.name", A("pluginassembly", "name", "Contoso.Rules")));
         }
         else if (fetch != null && fetch.Query.Contains("aggregate='true'"))
@@ -51,6 +57,14 @@ class FakeDataverse : IOrganizationService
             switch (qe.EntityName)
             {
                 case "organization": list.Add(E("organization", Guid.NewGuid(), "name", "LoanHub PROD")); break;
+                case "publisher":
+                    list.Add(E("publisher", Guid.NewGuid(), "uniquename", "loanhub", "friendlyname", "LoanHub", "customizationprefix", "cr505"));
+                    list.Add(E("publisher", Guid.NewGuid(), "uniquename", "MicrosoftCorporation", "friendlyname", "Microsoft Corporation", "customizationprefix", "msdyn")); break;
+                case "pluginassembly":
+                    if (qe.Criteria.Conditions.Any(c => c.AttributeName == "publickeytoken" && c.Operator == ConditionOperator.Equal)) list.Add(E("pluginassembly", AsmMicrosoft)); break;
+                case "webresource":
+                    list.Add(E("webresource", Guid.NewGuid(), "name", "cr505_/scripts/loan.js"));
+                    list.Add(E("webresource", Guid.NewGuid(), "name", "msdyn_/Images/icon.svg")); break;
                 case "serviceendpoint": list.Add(E("serviceendpoint", Hook, "name", "Bureau webhook", "contract", new OptionSetValue(8))); break;
                 case "solution":
                     list.Add(E("solution", Sol, "uniquename", "LoanHubHotfix", "friendlyname", "LoanHub Hotfix", "ismanaged", false));
@@ -76,6 +90,9 @@ class FakeDataverse : IOrganizationService
         if (r == null) throw new InvalidOperationException("unexpected " + request.RequestName);
         var loan = new EntityMetadata { LogicalName = "cr505_loan" };
         Set(loan, "IsCustomEntity", (bool?)true); Set(loan, "IsManaged", (bool?)true);
+        var agent = new EntityMetadata { LogicalName = "agentmemory" }; Set(agent, "IsCustomEntity", (bool?)true); Set(agent, "IsManaged", (bool?)false);
+        var src = new StringAttributeMetadata { LogicalName = "sourceid" }; Set(src, "IsCustomAttribute", (bool?)true); Set(src, "IsManaged", (bool?)false);
+        Set(agent, "Attributes", new AttributeMetadata[] { src }); Set(agent, "Keys", new EntityKeyMetadata[0]);
         var ext = new StringAttributeMetadata { LogicalName = "cr505_externalid" }; Set(ext, "IsCustomAttribute", (bool?)true); Set(ext, "IsManaged", (bool?)true);
         var erp = new StringAttributeMetadata { LogicalName = "cr505_erpcustomerid" }; Set(erp, "IsCustomAttribute", (bool?)true); Set(erp, "IsManaged", (bool?)false);
         Set(loan, "Attributes", new AttributeMetadata[] { ext, erp });
@@ -83,7 +100,7 @@ class FakeDataverse : IOrganizationService
         Set(key, "EntityKeyIndexStatus", EntityKeyIndexStatus.Failed);
         Set(loan, "Keys", new[] { key });
         var resp = new RetrieveMetadataChangesResponse();
-        var coll = new EntityMetadataCollection(); coll.Add(loan);
+        var coll = new EntityMetadataCollection(); coll.Add(loan); coll.Add(agent);
         resp.Results["EntityMetadata"] = coll;
         return resp;
     }
@@ -113,7 +130,7 @@ static class Program
         var svc = new FakeDataverse(args[0]);
         var reader = new DataverseReader(svc, m => Console.WriteLine("  progress: " + m));
         var org = reader.OrganizationName();
-        var snap = reader.Read(true, true, true);
+        var snap = reader.Read(true, true, true, true);
         var findings = HealthRules.RunAll(snap);
         Console.WriteLine("org=" + org + " steps=" + snap.Steps.Count + " tables=" + snap.Tables.Count + " warnings=" + reader.Warnings.Count);
         foreach (var w in reader.Warnings) Console.WriteLine("  WARN " + w);
@@ -121,7 +138,13 @@ static class Program
         int fail = 0;
         Action<bool, string> Is = (ok, n) => { if (!ok) { fail++; Console.WriteLine("FAIL: " + n); } };
         Is(org == "LoanHub PROD", "org name");
-        Is(snap.Steps.Count == 3 && snap.Steps.All(s => s.Table == "cr505_loan"), "steps mapped with table alias");
+        Is(snap.Steps.Count == 503, "steps read, including first-party ones");
+        Is(snap.Prefixes.SequenceEqual(new[] { "cr505" }), "prefixes: Microsoft publisher excluded");
+        Is(snap.Steps.Count(s => s.IsMicrosoftSigned) == 500, "Microsoft-signed steps marked");
+        Is(!findings.Any(f => f.Component.StartsWith("First-party")), "no first-party step reported anywhere (lab false positive)");
+        Is(findings.Any(f => f.Component == "Plugin step × 3"), "only the 3 customer steps counted as unmanaged");
+        Is(!findings.Any(f => f.Table == "agentmemory"), "agentmemory ignored (lab false positive)");
+        Is(findings.Any(f => f.Component == "Web resource × 1"), "only the customer's web resource counted");
         Is(snap.Steps.Single(s => s.HandlerType == "serviceendpoint").EndpointKind == "webhook", "webhook contract mapped");
         Is(snap.Steps.Single(s => s.Name.Contains("score")).AssemblyName == "Contoso.Plugins", "plugin type joined to assembly");
         Is(findings.Any(f => f.Severity == Severity.High && f.Check == CheckNames.FilteringAttributes && f.Component == "Loan: recalc on update"), "sync update without filter found");

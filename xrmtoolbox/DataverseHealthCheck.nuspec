@@ -2,7 +2,7 @@
 <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
   <metadata>
     <id>Krish8714.DataverseHealthCheck</id>
-    <version>1.2026.12.1</version>
+    <version>1.2026.12.2</version>
     <title>Dataverse Health Check</title>
     <authors>Karthik Ithakota</authors>
     <owners>Krish8714</owners>
