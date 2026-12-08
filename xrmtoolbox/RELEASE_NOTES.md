@@ -1,3 +1,5 @@
+First release on NuGet, so the tool can be listed in the XrmToolBox Tool Library.
+
 - When nothing needs fixing, the tool now says so and tells you how many info rows are hidden, instead of showing an empty grid.
 
 Fixes from the first real-environment test (LoanHub Lab).

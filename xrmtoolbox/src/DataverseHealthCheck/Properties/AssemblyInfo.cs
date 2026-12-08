@@ -8,5 +8,5 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyCopyright("Copyright © 2026 Karthik Ithakota")]
 [assembly: ComVisible(false)]
 [assembly: Guid("6f2b7a3e-5d41-4c8a-9b0e-2a7d1c9e4f15")]
-[assembly: AssemblyVersion("1.2026.12.3")]
-[assembly: AssemblyFileVersion("1.2026.12.3")]
+[assembly: AssemblyVersion("1.2026.12.4")]
+[assembly: AssemblyFileVersion("1.2026.12.4")]
