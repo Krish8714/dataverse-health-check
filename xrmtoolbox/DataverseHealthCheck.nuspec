@@ -17,7 +17,9 @@
     <copyright>Copyright 2026 Karthik Ithakota</copyright>
     <tags>XrmToolBox Plugins Dataverse Dynamics365 HealthCheck Plugins Performance ALM</tags>
     <dependencies>
-      <dependency id="XrmToolBox" version="1.2025.10.74" />
+      <group targetFramework=".NETFramework4.8">
+        <dependency id="XrmToolBox" version="1.2025.10.74" />
+      </group>
     </dependencies>
   </metadata>
   <files>
