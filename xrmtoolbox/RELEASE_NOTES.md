@@ -1,3 +1,5 @@
+- When nothing needs fixing, the tool now says so and tells you how many info rows are hidden, instead of showing an empty grid.
+
 Fixes from the first real-environment test (LoanHub Lab).
 
 - Only your components are reported: the tool now reads your publisher prefixes and skips Microsoft-signed assemblies, the same way the Python version does. Before, Microsoft's built-in plugin steps (30,000+ in a real environment), web resources and tables such as `agentmemory` were counted.

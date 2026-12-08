@@ -185,7 +185,16 @@ namespace DataverseHealthCheck
         {
             var row = _grid.SelectedRows.Count > 0 ? _grid.SelectedRows[0] : null;
             var f = row == null ? null : row.Tag as Finding;
-            if (f == null) { _detail.Text = _findings.Count == 0 ? "" : "Select a row to see how to fix it."; return; }
+            if (f == null)
+            {
+                var problems = _findings.Count(x => x.Severity != Severity.Info);
+                var info = _findings.Count - problems;
+                _detail.Text = _findings.Count == 0 ? ""
+                    : problems == 0 && !_cbInfo.Checked
+                        ? "No problems found." + (info > 0 ? " " + info + " informational item" + (info == 1 ? "" : "s") + " (for example unmanaged components in a dev environment): tick Show info rows to see them." : "")
+                        : "Select a row to see how to fix it.";
+                return;
+            }
             _detail.Text = f.Severity + " · " + f.Check + Environment.NewLine
                 + (string.IsNullOrEmpty(f.Table) ? "" : "Table: " + f.Table + Environment.NewLine)
                 + "Component: " + f.Component + Environment.NewLine + Environment.NewLine
