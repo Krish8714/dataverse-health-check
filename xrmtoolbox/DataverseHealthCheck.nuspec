@@ -9,6 +9,7 @@
     <license type="expression">MIT</license>
     <projectUrl>https://github.com/Krish8714/Dataverse-Health-Check/tree/main/xrmtoolbox</projectUrl>
     <icon>assets/icon256.png</icon>
+    <iconUrl>https://raw.githubusercontent.com/Krish8714/Dataverse-Health-Check/main/xrmtoolbox/assets/icon256.png</iconUrl>
     <readme>README.md</readme>
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
     <description>Read-only XrmToolBox tool that scans a Dataverse / Dynamics 365 environment for four common problems: Update steps without filtering attributes, synchronous webhooks and plugins that can call external services, failed or missing alternate keys, and unmanaged customizations in production. Gives a health score, a fix for every finding, and CSV export.</description>
