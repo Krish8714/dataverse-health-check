@@ -3,7 +3,6 @@ name: xrmtoolbox-tool
 on:
   push:
     branches: [ main ]
-    tags: [ 'xtb-v*' ]
     paths: [ 'xrmtoolbox/**', '.github/workflows/xrmtoolbox.yml' ]
   pull_request:
     paths: [ 'xrmtoolbox/**' ]
@@ -42,14 +41,24 @@ jobs:
             xrmtoolbox/src/DataverseHealthCheck/bin/Release/net48/DataverseHealthCheck.dll
             xrmtoolbox/out/*.nupkg
 
-      - name: GitHub release (tags only)
-        if: startsWith(github.ref, 'refs/tags/xtb-v')
+      - name: Release this version if it is new (main only)
+        id: release
+        if: github.ref == 'refs/heads/main'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" src/DataverseHealthCheck/bin/Release/net48/DataverseHealthCheck.dll out/*.nupkg --title "Dataverse Health Check $GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md
+        run: |
+          VERSION=$(sed -n 's:.*<version>\(.*\)</version>.*:\1:p' DataverseHealthCheck.nuspec)
+          TAG="xtb-v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG already released"; echo "created=false" >> "$GITHUB_OUTPUT"
+          else
+            gh release create "$TAG" src/DataverseHealthCheck/bin/Release/net48/DataverseHealthCheck.dll out/*.nupkg \
+              --target "$GITHUB_SHA" --title "Dataverse Health Check for XrmToolBox $VERSION" --notes-file RELEASE_NOTES.md
+            echo "created=true" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Publish to NuGet (tags only, when the NUGET_API_KEY secret exists)
-        if: startsWith(github.ref, 'refs/tags/xtb-v') && env.NUGET_API_KEY != ''
+      - name: Publish to NuGet (new release, when the NUGET_API_KEY secret exists)
+        if: steps.release.outputs.created == 'true' && env.NUGET_API_KEY != ''
         shell: bash
         run: dotnet nuget push out/*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
