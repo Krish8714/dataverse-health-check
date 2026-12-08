@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup Condition="'$(OS)' != 'Windows_NT' And '$(NetFx)' != 'false'">
+    <AutomaticallyUseReferenceAssemblyPackages>false</AutomaticallyUseReferenceAssemblyPackages>
+    <FrameworkPathOverride>/usr/lib/mono/4.8-api</FrameworkPathOverride>
+  </PropertyGroup>
+</Project>

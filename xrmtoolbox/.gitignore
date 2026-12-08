@@ -1,0 +1,12 @@
+bin/
+obj/
+out/
+*.user
+.vs/
+tests/ReaderHarness/*.exe
+tests/ReaderHarness/*.dll
+tests/UiShot/*.exe
+tests/UiShot/*.dll
+tests/UiShot/*.log
+tests/UiShot/*.png
+lib/*.dll

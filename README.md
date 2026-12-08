@@ -24,7 +24,7 @@ See a [sample report](examples/sample-report.md).
 | SEC-01 | Medium | More than 5 active users with System Administrator |
 | ALM-01 | Info | Unmanaged solutions (fine in dev, a warning sign in test or production) |
 
-## Two ways to run it
+## Three ways to run it
 
 ### A. Inside Dynamics (no install)
 
@@ -49,9 +49,22 @@ Sign-in uses the first option that works:
 
 The report is written to `dataverse-health-report.md`.
 
+### C. In XrmToolBox
+
+A desktop version for people who live in [XrmToolBox](https://www.xrmtoolbox.com). It adds checks the other two don't have:
+
+- Synchronous webhooks, and synchronous plug-in steps whose assembly uses `HttpClient`, `WebClient` and similar network types (plug-in packages included)
+- Alternate keys whose index failed, and columns that look like external system IDs with no key
+- Unmanaged tables, columns, forms, views, roles, apps and processes, not just unmanaged solutions
+- Update steps filtering on so many columns that the filter does nothing
+
+Install it from the XrmToolBox **Tool Library** (search *Dataverse Health Check*) once it's listed, or [install it manually](xrmtoolbox/README.md#install). Source, tests and details: [`xrmtoolbox/`](xrmtoolbox/README.md).
+
+![XrmToolBox version](xrmtoolbox/assets/screenshot.png)
+
 ## Scoring
 
-The score starts at 100. Each High finding removes 15 points, each Medium 7, each Low 2. Info findings don't change the score.
+The score starts at 100. Each High finding removes 15 points, each Medium 7, each Low 2. Info findings don't change the score. All three versions score the same way.
 
 ## Run it with a user who can read the environment's settings
 

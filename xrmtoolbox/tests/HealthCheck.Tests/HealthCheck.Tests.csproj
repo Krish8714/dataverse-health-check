@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <NetFx>false</NetFx>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/DataverseHealthCheck/Models.cs" />
+    <Compile Include="../../src/DataverseHealthCheck/HealthRules.cs" />
+    <Compile Include="../../src/DataverseHealthCheck/AssemblyScanner.cs" />
+    <Compile Include="../../src/DataverseHealthCheck/Report.cs" />
+    <None Include="../fixtures/*.dll" CopyToOutputDirectory="PreserveNewest" LinkBase="fixtures" />
+  </ItemGroup>
+</Project>

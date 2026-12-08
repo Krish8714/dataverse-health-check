@@ -1,0 +1,55 @@
+name: xrmtoolbox-tool
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'xtb-v*' ]
+    paths: [ 'xrmtoolbox/**', '.github/workflows/xrmtoolbox.yml' ]
+  pull_request:
+    paths: [ 'xrmtoolbox/**' ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: xrmtoolbox
+    env:
+      NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build against the real XrmToolBox package
+        run: dotnet build src/DataverseHealthCheck -c Release
+
+      - name: Test
+        run: dotnet run --project tests/HealthCheck.Tests -c Release
+
+      - name: Pack
+        run: dotnet pack src/DataverseHealthCheck -c Release --no-build -o out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DataverseHealthCheck
+          path: |
+            xrmtoolbox/src/DataverseHealthCheck/bin/Release/net48/DataverseHealthCheck.dll
+            xrmtoolbox/out/*.nupkg
+
+      - name: GitHub release (tags only)
+        if: startsWith(github.ref, 'refs/tags/xtb-v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" src/DataverseHealthCheck/bin/Release/net48/DataverseHealthCheck.dll out/*.nupkg --title "Dataverse Health Check $GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md
+
+      - name: Publish to NuGet (tags only, when the NUGET_API_KEY secret exists)
+        if: startsWith(github.ref, 'refs/tags/xtb-v') && env.NUGET_API_KEY != ''
+        shell: bash
+        run: dotnet nuget push out/*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json

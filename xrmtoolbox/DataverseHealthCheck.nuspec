@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
+  <metadata>
+    <id>Krish8714.DataverseHealthCheck</id>
+    <version>1.2026.12.1</version>
+    <title>Dataverse Health Check</title>
+    <authors>Karthik Ithakota</authors>
+    <owners>Krish8714</owners>
+    <license type="expression">MIT</license>
+    <projectUrl>https://github.com/Krish8714/Dataverse-Health-Check/tree/main/xrmtoolbox</projectUrl>
+    <icon>assets/icon256.png</icon>
+    <readme>README.md</readme>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <description>Read-only XrmToolBox tool that scans a Dataverse / Dynamics 365 environment for four common problems: Update steps without filtering attributes, synchronous webhooks and plugins that can call external services, failed or missing alternate keys, and unmanaged customizations in production. Gives a health score, a fix for every finding, and CSV export.</description>
+    <summary>Find slow plugin steps, risky synchronous calls, key problems and unmanaged layers in one click.</summary>
+    <releaseNotes>First release: four checks, health score, CSV export.</releaseNotes>
+    <copyright>Copyright 2026 Karthik Ithakota</copyright>
+    <tags>XrmToolBox Plugins Dataverse Dynamics365 HealthCheck Plugins Performance ALM</tags>
+    <dependencies>
+      <dependency id="XrmToolBox" version="1.2025.10.74" />
+    </dependencies>
+  </metadata>
+  <files>
+    <file src="src/DataverseHealthCheck/bin/$configuration$/net48/DataverseHealthCheck.dll" target="lib/net48/Plugins" />
+    <file src="assets/icon256.png" target="assets" />
+    <file src="README.md" target="" />
+  </files>
+</package>
