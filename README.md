@@ -58,7 +58,7 @@ A desktop version for people who live in [XrmToolBox](https://www.xrmtoolbox.com
 - Unmanaged tables, columns, forms, views, roles, apps and processes, not just unmanaged solutions
 - Update steps filtering on so many columns that the filter does nothing
 
-Install it from the XrmToolBox **Tool Library** (search *Dataverse Health Check*) once it's listed, or [install it manually](xrmtoolbox/README.md#install). Source, tests and details: [`xrmtoolbox/`](xrmtoolbox/README.md).
+Install it from the XrmToolBox **Tool Library** (search *Dataverse Health Check*), or [install it manually](xrmtoolbox/README.md#install). Source, tests and details: [`xrmtoolbox/`](xrmtoolbox/README.md).
 
 ![XrmToolBox version](xrmtoolbox/assets/screenshot.png)
 

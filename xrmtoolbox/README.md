@@ -25,7 +25,7 @@ Yes. The tool only reads: it never creates, updates or deletes anything. It's te
 
 ## Install
 
-1. In XrmToolBox, open **Tool Library**, search for **Dataverse Health Check** and install. (Not listed yet? See *Manual install*.)
+1. In XrmToolBox, open **Tool Library**, search for **Dataverse Health Check** and install.
 2. Connect to an environment, open the tool, click **Run health check**.
 
 **Manual install:** download `DataverseHealthCheck.dll` from the latest [release](https://github.com/Krish8714/Dataverse-Health-Check/releases), close XrmToolBox, copy the file to `%AppData%\MscrmTools\XrmToolBox\Plugins`, unblock it (right-click → Properties → Unblock) and start XrmToolBox again.
