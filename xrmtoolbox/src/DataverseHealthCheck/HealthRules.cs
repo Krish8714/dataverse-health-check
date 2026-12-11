@@ -20,6 +20,7 @@ namespace DataverseHealthCheck
             all.AddRange(SyncExternalCalls(s.Steps, s.Assemblies));
             all.AddRange(AlternateKeys(s.Tables, s.Prefixes));
             all.AddRange(UnmanagedCustomizations(s.Solutions, s.UnmanagedComponents, s.IsProduction));
+            all.AddRange(IntegrationHealth(s.Steps, s.Endpoints, s.Jobs, s.ReadAtUtc, s.JobsCapped));
             return Sort(all);
         }
 
@@ -270,6 +271,166 @@ namespace DataverseHealthCheck
                         Fix = ""
                     });
                 }
+            }
+            return result;
+        }
+
+        // ---------------------------------------------------------------- 5. Integration health
+        /// <summary>A job still waiting to start after this long means the async queue is backed up or stuck.</summary>
+        public static readonly TimeSpan StuckAfter = TimeSpan.FromHours(1);
+        public const int WindowDays = 7;
+
+        static readonly Regex SecretInQuery = new Regex(@"[?&](code|sig|key|apikey|api-key|api_key|token|access_token|sas|signature)=",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        /// <summary>True when a URL carries a credential in its query string, e.g. an Azure Functions ?code= key.</summary>
+        public static bool UrlCarriesSecret(string url)
+        {
+            return !string.IsNullOrEmpty(url) && SecretInQuery.IsMatch(url);
+        }
+
+        /// <summary>Host only, so no path, key or query string ever reaches the report or the CSV.</summary>
+        public static string HostOf(string address)
+        {
+            if (string.IsNullOrWhiteSpace(address)) return "";
+            Uri uri;
+            var text = address.Trim();
+            if (!text.Contains("://")) text = "https://" + text;
+            return Uri.TryCreate(text, UriKind.Absolute, out uri) ? uri.Host : "";
+        }
+
+        static bool IsMicrosoftEndpoint(EndpointInfo e)
+        {
+            // 10 and 11 are Microsoft's own data export targets (Managed Data Lake, Container Storage).
+            return e.Contract == 10 || e.Contract == 11 || StartsWithAny(e.Name, "Microsoft", "msdyn", "Msdyn", "MSDYN");
+        }
+
+        static string Article(string word)
+        {
+            if (string.IsNullOrEmpty(word)) return "a change";
+            return ("AEIOUaeiou".IndexOf(word[0]) >= 0 ? "an " : "a ") + word;
+        }
+
+        static string When(DateTime utc)
+        {
+            return utc.ToUniversalTime().ToString("yyyy-MM-dd HH:mm") + " UTC";
+        }
+
+        static string Short(string message)
+        {
+            if (string.IsNullOrWhiteSpace(message)) return "";
+            var oneLine = Regex.Replace(message.Trim(), @"\s+", " ");
+            return oneLine.Length > 200 ? oneLine.Substring(0, 200) + "..." : oneLine;
+        }
+
+        public static List<Finding> IntegrationHealth(IEnumerable<StepInfo> steps, IEnumerable<EndpointInfo> endpoints, IEnumerable<JobRecord> jobs, DateTime nowUtc, bool capped)
+        {
+            var result = new List<Finding>();
+            var mySteps = (steps ?? new StepInfo[0]).Where(st => !IsMicrosoft(st)).ToList();
+            var byId = mySteps.GroupBy(st => st.Id).ToDictionary(g => g.Key, g => g.First());
+            var jobList = (jobs ?? new JobRecord[0]).Where(j => byId.ContainsKey(j.StepId)).ToList();
+
+            foreach (var group in jobList.GroupBy(j => j.StepId))
+            {
+                var step = byId[group.Key];
+                var isEndpoint = step.HandlerType == "serviceendpoint";
+                var target = isEndpoint
+                    ? (string.IsNullOrEmpty(step.EndpointKind) ? "service endpoint" : step.EndpointKind) + " '" + step.HandlerName + "'"
+                    : "asynchronous plugin " + step.HandlerName;
+
+                var failed = group.Where(j => j.Status == JobStatus.Failed).OrderByDescending(j => j.CreatedOn).ToList();
+                if (failed.Count > 0)
+                {
+                    result.Add(new Finding
+                    {
+                        Severity = isEndpoint ? Severity.High : Severity.Medium,
+                        Check = CheckNames.Integration,
+                        Table = step.Table,
+                        Component = step.Name,
+                        Detail = failed.Count + " failed system job" + (failed.Count == 1 ? "" : "s") + " for " + target + " in the last " + WindowDays + " days, the latest at " + When(failed[0].CreatedOn) + "."
+                                 + (isEndpoint ? " Each one is " + Article(step.Message) + " that never reached the other system." : "")
+                                 + (string.IsNullOrEmpty(Short(failed[0].Message)) ? "" : " Latest error: " + Short(failed[0].Message)),
+                        Fix = "Open the failed jobs in System Jobs to see the full error, fix the cause (endpoint down, expired key, rejected payload), then replay the affected records. Failed jobs can't be resumed."
+                              + (isEndpoint ? " Add alerting so the next failure is noticed the same day, not in a health check." : "")
+                    });
+                }
+
+                var retrying = group.Where(j => j.Status == JobStatus.Waiting).OrderBy(j => j.CreatedOn).ToList();
+                if (retrying.Count > 0)
+                {
+                    var withRetries = retrying.Count(j => j.RetryCount > 0 || j.PostponeUntil.HasValue);
+                    result.Add(new Finding
+                    {
+                        Severity = Severity.Medium,
+                        Check = CheckNames.Integration,
+                        Table = step.Table,
+                        Component = step.Name,
+                        Detail = retrying.Count + " system job" + (retrying.Count == 1 ? " is" : "s are") + " waiting for " + target
+                                 + (withRetries > 0 ? ", " + withRetries + " of them after an error and set to retry" : "")
+                                 + ". The oldest has waited since " + When(retrying[0].CreatedOn) + "."
+                                 + (string.IsNullOrEmpty(Short(retrying[0].Message)) ? "" : " Last error: " + Short(retrying[0].Message)),
+                        Fix = "Check that the target is up and the credentials are valid. Waiting jobs can be resumed or canceled from System Jobs; if retries run out, they fail and the change is lost."
+                    });
+                }
+
+                var stuck = group.Where(j => (j.Status == JobStatus.WaitingForResources || j.Status == JobStatus.InProgress) && nowUtc - j.CreatedOn.ToUniversalTime() > StuckAfter)
+                                 .OrderBy(j => j.CreatedOn).ToList();
+                if (stuck.Count > 0)
+                {
+                    result.Add(new Finding
+                    {
+                        Severity = Severity.Medium,
+                        Check = CheckNames.Integration,
+                        Table = step.Table,
+                        Component = step.Name,
+                        Detail = stuck.Count + " system job" + (stuck.Count == 1 ? " has" : "s have") + " been queued or running for more than an hour for " + target
+                                 + ", the oldest since " + When(stuck[0].CreatedOn) + ". The asynchronous queue is backed up, or this step is very slow.",
+                        Fix = "Look for a bulk import or a runaway loop flooding the queue, and check how long this step takes. Long-running work belongs in an Azure Function behind Service Bus."
+                    });
+                }
+            }
+
+            var usedEndpoints = new HashSet<Guid>(mySteps.Where(st => st.HandlerType == "serviceendpoint").Select(st => st.HandlerId));
+            foreach (var e in (endpoints ?? new EndpointInfo[0]).Where(e => !IsMicrosoftEndpoint(e)).OrderBy(e => e.Name))
+            {
+                var label = (string.IsNullOrEmpty(e.Kind) ? "Service endpoint" : char.ToUpperInvariant(e.Kind[0]) + e.Kind.Substring(1));
+                if (e.SecretInUrl)
+                {
+                    result.Add(new Finding
+                    {
+                        Severity = Severity.Medium,
+                        Check = CheckNames.Integration,
+                        Table = "",
+                        Component = e.Name,
+                        Detail = label + " to " + (string.IsNullOrEmpty(e.Host) ? "an external host" : e.Host) + " has a key inside its registered URL (for example ?code=). Anyone who can read endpoint registrations can copy the key and call the endpoint.",
+                        Fix = "Remove the key from the URL and set it in the endpoint's authentication (Webhook key or HTTP header) so it is stored as a secret, then rotate the old key."
+                    });
+                }
+                if (!usedEndpoints.Contains(e.Id))
+                {
+                    result.Add(new Finding
+                    {
+                        Severity = Severity.Low,
+                        Check = CheckNames.Integration,
+                        Table = "",
+                        Component = e.Name,
+                        Detail = label + (string.IsNullOrEmpty(e.Host) ? "" : " to " + e.Host) + " is registered but no enabled step uses it. It still holds its credentials.",
+                        Fix = "If it's no longer used, delete the endpoint and revoke its key. If a step was disabled on purpose, note why."
+                    });
+                }
+            }
+
+            if (capped)
+            {
+                result.Add(new Finding
+                {
+                    Severity = Severity.Info,
+                    Check = CheckNames.Integration,
+                    Table = "",
+                    Component = "System jobs",
+                    Detail = "More than " + 5000 + " open or recently failed system jobs were found; only the newest were read, so the counts above are a minimum.",
+                    Fix = "Use Settings > System Jobs or a bulk delete job to look at the full backlog."
+                });
             }
             return result;
         }

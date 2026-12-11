@@ -2,7 +2,7 @@
 
 *The XrmToolBox version of [Dataverse Health Check](../README.md). The Python script and the in-browser web resource cover other checks; this tool adds a desktop UI, assembly scanning and alternate-key checks.*
 
-A free, **read-only** XrmToolBox tool that scans a Dataverse / Dynamics 365 environment for four problems that quietly slow down saves, break integrations and make releases risky. One click gives you a health score, every finding with the reason it matters, how to fix it, and a CSV you can hand to the team.
+A free, **read-only** XrmToolBox tool that scans a Dataverse / Dynamics 365 environment for five problems that quietly slow down saves, break integrations and make releases risky. One click gives you a health score, every finding with the reason it matters, how to fix it, and a CSV you can hand to the team.
 
 ![Dataverse Health Check in XrmToolBox](assets/screenshot.png)
 
@@ -14,6 +14,7 @@ A free, **read-only** XrmToolBox tool that scans a Dataverse / Dynamics 365 envi
 | **Synchronous external calls** | Synchronous webhooks / Service Bus / Event Hub steps (High). Synchronous plugin steps whose assembly uses `HttpClient`, `WebClient`, `WebRequest`, `HttpWebRequest`, `RestClient`, `SmtpClient`, `TcpClient` or `SqlConnection` (Medium). Plugin packages are unzipped and scanned too. | A synchronous call to another system holds the user's save and the database transaction open. When that system is slow or down, saves time out or fail. |
 | **Alternate keys** | Keys whose index failed to build (High) or is still building (Info). Custom text or number columns that look like IDs from another system (`new_erpcustomerid`, `cr123_legacyid`, `new_sapcustomernumber`, `new_extid`…) with no alternate key (Medium). | A failed key silently breaks every upsert that uses it. An external ID without a key forces integrations to read before every write and lets duplicates in. |
 | **Unmanaged customizations** | Unmanaged solutions with their component counts, and *your* unmanaged tables, columns, web resources, plugin assemblies and steps, plus forms, views, model-driven apps, security roles and processes. | In test or production, unmanaged changes sit on top of every managed layer, hide what is really deployed, and get in the way of upgrades. In dev they are normal, so tick **Production environment** only when you scan test or production: then they count as Medium, otherwise they are listed as Info. |
+| **Integration health** | For *your* asynchronous plugins and endpoint steps: system jobs that failed in the last 7 days (High for webhooks / Service Bus / Event Hub / Event Grid, Medium for plugins), jobs waiting to retry after an error (Medium) and jobs queued or running for over an hour (Medium). Webhook URLs with a key in the query string, such as `?code=` (Medium). Endpoints that no enabled step uses (Low). | A failed asynchronous call doesn't show the user an error: the change simply never reaches the other system. Failed jobs can't be resumed, so each one needs a replay. A key inside a URL can be copied by anyone who can read endpoint registrations. |
 
 **Health score** = 100 − 15 per High − 7 per Medium − 2 per Low (never below 0), the same scoring as the Python and in-browser versions. Info rows don't count; tick *Show info rows* to see them.
 
@@ -36,6 +37,7 @@ Yes. The tool only reads: it never creates, updates or deletes anything. It's te
 - Assemblies stored on disk (on-premises) can't be read and are listed as "not inspected".
 - The external-ID check goes by column names, so it can miss IDs with unusual names.
 - "Unmanaged customizations" reports components created directly in the environment and unmanaged solutions. It doesn't yet detect unmanaged edits layered on top of *managed* components (the Active layer); use **Solution layers** in the maker portal for that.
+- **Integration health reads system jobs, not your other system.** It sees asynchronous failures only. A synchronous webhook that fails returns the error to the user instead and leaves no system job, and messages that reached Service Bus but failed later are in the queue's dead-letter queue, not in Dataverse. At most 5,000 open or recently failed jobs are read; the report says when there were more. Endpoint secrets are never read, and only the host name of an endpoint is shown.
 - The tool can't tell whether an environment is production. Run it where you want the answer.
 
 ## Building

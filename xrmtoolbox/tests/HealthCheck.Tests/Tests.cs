@@ -112,6 +112,49 @@ static class Tests
             Is(AssemblyScanner.Scan(ms.ToArray()).SequenceEqual(new[] { "HttpClient" }), "scanner: plugin package scanned, Microsoft DLLs skipped");
         }
 
+        // 8. Integration health
+        var now = new DateTime(2026, 12, 11, 12, 0, 0, DateTimeKind.Utc);
+        var hookId = Guid.NewGuid(); var unusedId = Guid.NewGuid(); var leakyId = Guid.NewGuid(); var msId = Guid.NewGuid();
+        var hookStep = Step("Create", 1, null, "Bureau hook", "serviceendpoint"); hookStep.Name = "Loan: credit check"; hookStep.HandlerId = hookId; hookStep.HandlerName = "Credit bureau";
+        var asyncPlugin = Step("Update", 1, "x", "Contoso.Plugins"); asyncPlugin.Name = "Loan: sync to ERP";
+        var quiet = Step("Update", 1, "x", "Quiet.Plugins"); quiet.Name = "Loan: quiet step";
+        var msStep = Step("Update", 1, null, "Microsoft.Dynamics.Sales"); msStep.Name = "Sales: first-party";
+        var ihSteps = new[] { hookStep, asyncPlugin, quiet, msStep };
+        var ihEndpoints = new[] {
+            new EndpointInfo { Id = hookId, Name = "Credit bureau", Contract = 8, Kind = "webhook", Host = "bureau.example.com" },
+            new EndpointInfo { Id = unusedId, Name = "Old ERP queue", Contract = 2, Kind = "Service Bus endpoint", Host = "erp.servicebus.windows.net" },
+            new EndpointInfo { Id = leakyId, Name = "Scoring function", Contract = 8, Kind = "webhook", Host = "fn.azurewebsites.net", SecretInUrl = true },
+            new EndpointInfo { Id = msId, Name = "Microsoft Dataverse export", Contract = 10, Kind = "service endpoint" }
+        };
+        // leaky endpoint is also used, so only the secret finding appears for it
+        var leakyStep = Step("Update", 1, "x", "Scoring hook", "serviceendpoint"); leakyStep.Name = "Loan: score"; leakyStep.HandlerId = leakyId;
+        ihSteps = ihSteps.Concat(new[] { leakyStep }).ToArray();
+        var ihJobs = new List<JobRecord> {
+            new JobRecord { StepId = hookStep.Id, Status = JobStatus.Failed, CreatedOn = now.AddHours(-3), Message = "The remote server returned an error: (401) Unauthorized." },
+            new JobRecord { StepId = hookStep.Id, Status = JobStatus.Failed, CreatedOn = now.AddDays(-2), Message = "timeout" },
+            new JobRecord { StepId = asyncPlugin.Id, Status = JobStatus.Failed, CreatedOn = now.AddDays(-1), Message = "NullReferenceException" },
+            new JobRecord { StepId = asyncPlugin.Id, Status = JobStatus.Waiting, CreatedOn = now.AddHours(-5), RetryCount = 2, PostponeUntil = now.AddMinutes(10) },
+            new JobRecord { StepId = asyncPlugin.Id, Status = JobStatus.WaitingForResources, CreatedOn = now.AddHours(-2) },
+            new JobRecord { StepId = asyncPlugin.Id, Status = JobStatus.WaitingForResources, CreatedOn = now.AddMinutes(-10) },
+            new JobRecord { StepId = msStep.Id, Status = JobStatus.Failed, CreatedOn = now.AddHours(-1) },
+            new JobRecord { StepId = Guid.NewGuid(), Status = JobStatus.Failed, CreatedOn = now.AddHours(-1) }
+        };
+        var ih = HealthRules.IntegrationHealth(ihSteps, ihEndpoints, ihJobs, now, false);
+        Is(ih.Count(x => x.Severity == Severity.High && x.Component == hookStep.Name && x.Detail.StartsWith("2 failed") && x.Detail.Contains("401")) == 1, "integration: failed webhook jobs are High with count and latest error");
+        Is(ih.Count(x => x.Severity == Severity.Medium && x.Component == asyncPlugin.Name && x.Detail.StartsWith("1 failed")) == 1, "integration: failed async plugin job is Medium");
+        Is(ih.Count(x => x.Component == asyncPlugin.Name && x.Detail.Contains("set to retry")) == 1, "integration: retrying job reported");
+        Is(ih.Count(x => x.Component == asyncPlugin.Name && x.Detail.StartsWith("1 system job has been queued")) == 1, "integration: only the job queued over an hour counts as stuck");
+        Is(!ih.Any(x => x.Component == msStep.Name), "integration: Microsoft steps ignored");
+        Is(!ih.Any(x => x.Component == quiet.Name), "integration: step without jobs not reported");
+        Is(ih.Count(x => x.Severity == Severity.Low && x.Component == "Old ERP queue") == 1, "integration: unused endpoint is Low");
+        Is(ih.Count(x => x.Severity == Severity.Medium && x.Component == "Scoring function" && x.Detail.Contains("fn.azurewebsites.net")) == 1, "integration: key in URL is Medium and shows the host only");
+        Is(!ih.Any(x => x.Component == "Microsoft Dataverse export"), "integration: Microsoft data export endpoint ignored");
+        Is(!ih.Any(x => x.Component == "Credit bureau" && x.Severity == Severity.Low), "integration: used endpoint not reported as unused");
+        Is(HealthRules.IntegrationHealth(ihSteps, ihEndpoints, new List<JobRecord>(), now, true).Count(x => x.Severity == Severity.Info && x.Component == "System jobs") == 1, "integration: capped read is flagged");
+        Is(HealthRules.UrlCarriesSecret("https://fn.azurewebsites.net/api/score?code=abc") && HealthRules.UrlCarriesSecret("https://x.net/a?b=1&sig=zz"), "integration: key in query string detected");
+        Is(!HealthRules.UrlCarriesSecret("https://fn.azurewebsites.net/api/score") && !HealthRules.UrlCarriesSecret("https://x.net/a?barcode=1") && !HealthRules.UrlCarriesSecret(null), "integration: clean URLs not flagged");
+        Is(HealthRules.HostOf("https://fn.azurewebsites.net/api/score?code=abc") == "fn.azurewebsites.net" && HealthRules.HostOf("sb://erp.servicebus.windows.net/") == "erp.servicebus.windows.net" && HealthRules.HostOf("") == "", "integration: host only, never the key");
+
         // 6. Score and CSV
         var scored = new[] { new Finding { Severity = Severity.High }, new Finding { Severity = Severity.High }, new Finding { Severity = Severity.Medium }, new Finding { Severity = Severity.Low }, new Finding { Severity = Severity.Info } };
         Is(HealthRules.Score(scored) == 61, "score: 100 - 30 - 7 - 2");

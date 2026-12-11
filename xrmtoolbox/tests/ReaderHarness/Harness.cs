@@ -12,7 +12,8 @@ using Microsoft.Xrm.Sdk.Query;
 class FakeDataverse : IOrganizationService
 {
     public static readonly Guid AsmMicrosoft = Guid.NewGuid(), TypeMicrosoft = Guid.NewGuid();
-    public static readonly Guid AsmCalls = Guid.NewGuid(), AsmLocal = Guid.NewGuid(), TypeCalls = Guid.NewGuid(), TypeLocal = Guid.NewGuid(), Hook = Guid.NewGuid(), Sol = Guid.NewGuid();
+    public static readonly Guid AsmCalls = Guid.NewGuid(), AsmLocal = Guid.NewGuid(), TypeCalls = Guid.NewGuid(), TypeLocal = Guid.NewGuid(), Hook = Guid.NewGuid(), Sol = Guid.NewGuid(), OldQueue = Guid.NewGuid(), HookStep = Guid.NewGuid();
+    public bool JobQueryShapeOk;
     readonly byte[] callsDll, localDll;
     public FakeDataverse(string fixtures) { callsDll = File.ReadAllBytes(Path.Combine(fixtures, "CallsOut.dll")); localDll = File.ReadAllBytes(Path.Combine(fixtures, "LocalOnly.dll")); }
 
@@ -40,7 +41,7 @@ class FakeDataverse : IOrganizationService
             for (int i = 0; i < 500; i++)
                 list.Add(E("sdkmessageprocessingstep", Guid.NewGuid(), "name", "First-party step " + i, "mode", new OptionSetValue(0), "stage", new OptionSetValue(40), "ismanaged", false,
                     "eventhandler", new EntityReference("plugintype", TypeMicrosoft), "msg.name", A("sdkmessage", "name", "Update"), "flt.primaryobjecttypecode", A("sdkmessagefilter", "primaryobjecttypecode", "account")));
-            list.Add(E("sdkmessageprocessingstep", Guid.NewGuid(), "name", "Loan: webhook", "mode", new OptionSetValue(0), "stage", new OptionSetValue(40), "filteringattributes", "cr505_stage",
+            list.Add(E("sdkmessageprocessingstep", HookStep, "name", "Loan: webhook", "mode", new OptionSetValue(0), "stage", new OptionSetValue(40), "filteringattributes", "cr505_stage",
                 "eventhandler", new EntityReference("serviceendpoint", Hook), "msg.name", A("sdkmessage", "name", "Update"), "flt.primaryobjecttypecode", A("sdkmessagefilter", "primaryobjecttypecode", "cr505_loan")));
         }
         else if (fetch != null && fetch.Query.Contains("'plugintype'"))
@@ -65,7 +66,19 @@ class FakeDataverse : IOrganizationService
                 case "webresource":
                     list.Add(E("webresource", Guid.NewGuid(), "name", "cr505_/scripts/loan.js"));
                     list.Add(E("webresource", Guid.NewGuid(), "name", "msdyn_/Images/icon.svg")); break;
-                case "serviceendpoint": list.Add(E("serviceendpoint", Hook, "name", "Bureau webhook", "contract", new OptionSetValue(8))); break;
+                case "serviceendpoint":
+                    list.Add(E("serviceendpoint", Hook, "name", "Bureau webhook", "contract", new OptionSetValue(8), "url", "https://bureau-fn.azurewebsites.net/api/check?code=SECRET123"));
+                    list.Add(E("serviceendpoint", OldQueue, "name", "Old ERP queue", "contract", new OptionSetValue(2), "namespaceaddress", "sb://erp-old.servicebus.windows.net/")); break;
+                case "asyncoperation":
+                    var inIds = qe.Criteria.Conditions.FirstOrDefault(c => c.AttributeName == "owningextensionid" && c.Operator == ConditionOperator.In);
+                    JobQueryShapeOk = inIds != null && inIds.Values.Contains(HookStep) && inIds.Values.Count == 3
+                        && qe.Criteria.Conditions.Any(c => c.AttributeName == "operationtype")
+                        && qe.Criteria.Filters.Any(f => f.FilterOperator == LogicalOperator.Or)
+                        && !qe.ColumnSet.Columns.Contains("data");
+                    list.Add(E("asyncoperation", Guid.NewGuid(), "owningextensionid", new EntityReference("sdkmessageprocessingstep", HookStep), "statuscode", new OptionSetValue(31),
+                        "createdon", DateTime.UtcNow.AddHours(-2), "friendlymessage", "The remote server returned an error: (401) Unauthorized."));
+                    list.Add(E("asyncoperation", Guid.NewGuid(), "owningextensionid", new EntityReference("sdkmessageprocessingstep", HookStep), "statuscode", new OptionSetValue(10),
+                        "createdon", DateTime.UtcNow.AddHours(-1), "retrycount", 3, "postponeuntil", DateTime.UtcNow.AddMinutes(5))); break;
                 case "solution":
                     list.Add(E("solution", Sol, "uniquename", "LoanHubHotfix", "friendlyname", "LoanHub Hotfix", "ismanaged", false));
                     list.Add(E("solution", Guid.NewGuid(), "uniquename", "Default", "friendlyname", "Default Solution", "ismanaged", false)); break;
@@ -130,7 +143,7 @@ static class Program
         var svc = new FakeDataverse(args[0]);
         var reader = new DataverseReader(svc, m => Console.WriteLine("  progress: " + m));
         var org = reader.OrganizationName();
-        var snap = reader.Read(true, true, true, true);
+        var snap = reader.Read(true, true, true, true, true);
         var findings = HealthRules.RunAll(snap);
         Console.WriteLine("org=" + org + " steps=" + snap.Steps.Count + " tables=" + snap.Tables.Count + " warnings=" + reader.Warnings.Count);
         foreach (var w in reader.Warnings) Console.WriteLine("  WARN " + w);
@@ -156,6 +169,12 @@ static class Program
         Is(findings.Any(f => f.Component.Contains("LoanHubHotfix") && f.Detail.Contains("7 components")), "unmanaged solution with component count");
         Is(!findings.Any(f => f.Component.Contains("(Default)")), "Default solution ignored");
         Is(findings.Any(f => f.Component == "Column × 1") && findings.Any(f => f.Component == "Form × 1") && findings.Any(f => f.Component == "Security role × 1") && findings.Any(f => f.Component == "Cloud flow × 1"), "unmanaged components grouped");
+        Is(svc.JobQueryShapeOk, "system jobs read only for the customer's 3 steps, open or failed, no job payload");
+        Is(findings.Any(f => f.Severity == Severity.High && f.Check == CheckNames.Integration && f.Detail.StartsWith("1 failed") && f.Detail.Contains("401")), "failed webhook job found");
+        Is(findings.Any(f => f.Check == CheckNames.Integration && f.Detail.Contains("set to retry")), "retrying webhook job found");
+        Is(findings.Any(f => f.Check == CheckNames.Integration && f.Component == "Bureau webhook" && f.Detail.Contains("bureau-fn.azurewebsites.net")), "key in webhook URL found");
+        Is(!findings.Any(f => (f.Detail + f.Fix + f.Component).Contains("SECRET123")), "the key itself never appears in a finding");
+        Is(findings.Any(f => f.Severity == Severity.Low && f.Component == "Old ERP queue"), "unused Service Bus endpoint found");
         Is(reader.Warnings.Count == 0, "no read warnings");
         Console.WriteLine(fail == 0 ? "READER HARNESS: all checks passed (and no write calls were made)" : "READER HARNESS: " + fail + " failed");
         return fail;

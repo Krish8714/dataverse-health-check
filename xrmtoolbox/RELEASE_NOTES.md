@@ -1,3 +1,11 @@
+New check: **Integration health**.
+
+- Failed system jobs in the last 7 days for your webhooks, Service Bus, Event Hub and Event Grid steps (High) and asynchronous plugins (Medium), with the count, the time of the latest failure and its error.
+- Jobs waiting to retry after an error, and jobs queued or running for more than an hour.
+- Webhook URLs with a key inside them (for example `?code=`). Only the host is shown in the report; the key never is.
+- Endpoints that no enabled step uses.
+- Read-only like every other check: endpoint secrets are never requested, and at most 5,000 jobs are read.
+
 First release on NuGet, so the tool can be listed in the XrmToolBox Tool Library.
 
 - When nothing needs fixing, the tool now says so and tells you how many info rows are hidden, instead of showing an empty grid.

@@ -38,11 +38,21 @@ namespace DataverseHealthCheck
 
         public const string MicrosoftKeyToken = "31bf3856ad364e35";
 
-        public EnvironmentSnapshot Read(bool steps, bool keys, bool unmanaged, bool isProduction)
+        /// <summary>How far back failed system jobs are read.</summary>
+        public const int JobWindowDays = 7;
+        /// <summary>Most system jobs read, so a large backlog can't make the scan slow.</summary>
+        public const int MaxJobs = 5000;
+
+        public EnvironmentSnapshot Read(bool steps, bool keys, bool unmanaged, bool isProduction, bool integration = false)
         {
-            var s = new EnvironmentSnapshot { IsProduction = isProduction };
+            var s = new EnvironmentSnapshot { IsProduction = isProduction, ReadAtUtc = DateTime.UtcNow };
             Safe("publishers", () => s.Prefixes = ReadPrefixes());
-            if (steps || unmanaged) Safe("plugin steps", () => s.Steps = ReadSteps());
+            if (steps || unmanaged || integration) Safe("plugin steps", () => s.Steps = ReadSteps());
+            if (integration)
+            {
+                Safe("service endpoints", () => s.Endpoints = ReadEndpointDetails());
+                Safe("system jobs", () => { bool capped; s.Jobs = ReadJobs(s.Steps, out capped); s.JobsCapped = capped; });
+            }
             if (steps) Safe("plugin assemblies", () => s.Assemblies = ScanAssemblies(s.Steps));
             List<EntityMetadata> metadata = null;
             if (keys || unmanaged) Safe("table metadata", () => metadata = ReadMetadata());
@@ -175,6 +185,74 @@ namespace DataverseHealthCheck
                 case 9: return "Event Grid endpoint";
                 default: return contract >= 1 && contract <= 6 ? "Service Bus endpoint" : "service endpoint";
             }
+        }
+
+        // ------------------------------------------------------------------ integration
+        /// <summary>Endpoint registrations without their secret: authvalue is never requested (Dataverse doesn't return it anyway).</summary>
+        List<EndpointInfo> ReadEndpointDetails()
+        {
+            _progress("Reading service endpoints...");
+            var q = new QueryExpression("serviceendpoint") { ColumnSet = new ColumnSet("name", "contract", "url", "namespaceaddress", "ismanaged") };
+            return RetrieveAll(q).Select(e =>
+            {
+                var url = e.GetAttributeValue<string>("url");
+                var address = string.IsNullOrEmpty(url) ? e.GetAttributeValue<string>("namespaceaddress") : url;
+                var contract = Option(e, "contract");
+                return new EndpointInfo
+                {
+                    Id = e.Id,
+                    Name = e.GetAttributeValue<string>("name"),
+                    Contract = contract,
+                    Kind = EndpointKind(contract),
+                    Host = HealthRules.HostOf(address),
+                    SecretInUrl = HealthRules.UrlCarriesSecret(url),
+                    IsManaged = e.GetAttributeValue<bool>("ismanaged")
+                };
+            }).ToList();
+        }
+
+        /// <summary>
+        /// Open and recently failed system jobs raised by the customer's own steps. Read in batches of step IDs so
+        /// Microsoft's jobs never count against the cap; message text is cut short because only a sample is shown.
+        /// </summary>
+        List<JobRecord> ReadJobs(List<StepInfo> steps, out bool capped)
+        {
+            _progress("Reading failed and waiting system jobs...");
+            capped = false;
+            var jobs = new List<JobRecord>();
+            var ids = (steps ?? new List<StepInfo>()).Where(st => !HealthRules.IsMicrosoft(st)).Select(st => st.Id).Distinct().ToList();
+            for (var i = 0; i < ids.Count && !capped; i += 200)
+            {
+                var batch = ids.Skip(i).Take(200).Cast<object>().ToArray();
+                var q = new QueryExpression("asyncoperation") { ColumnSet = new ColumnSet("owningextensionid", "statuscode", "createdon", "retrycount", "postponeuntil", "message", "friendlymessage") };
+                q.Criteria.AddCondition("operationtype", ConditionOperator.Equal, 1); // system event: async plugin or endpoint call
+                q.Criteria.AddCondition("owningextensionid", ConditionOperator.In, batch);
+                var status = new FilterExpression(LogicalOperator.Or);
+                status.AddCondition("statuscode", ConditionOperator.In, JobStatus.WaitingForResources, JobStatus.Waiting, JobStatus.InProgress);
+                var failed = status.AddFilter(LogicalOperator.And);
+                failed.AddCondition("statuscode", ConditionOperator.Equal, JobStatus.Failed);
+                failed.AddCondition("createdon", ConditionOperator.LastXDays, JobWindowDays);
+                q.Criteria.AddFilter(status);
+                q.AddOrder("createdon", OrderType.Descending);
+
+                foreach (var e in RetrieveAll(q))
+                {
+                    if (jobs.Count >= MaxJobs) { capped = true; break; }
+                    var owner = e.GetAttributeValue<EntityReference>("owningextensionid");
+                    var message = e.GetAttributeValue<string>("friendlymessage");
+                    if (string.IsNullOrEmpty(message)) message = e.GetAttributeValue<string>("message");
+                    jobs.Add(new JobRecord
+                    {
+                        StepId = owner == null ? Guid.Empty : owner.Id,
+                        Status = Option(e, "statuscode"),
+                        CreatedOn = e.GetAttributeValue<DateTime>("createdon"),
+                        RetryCount = e.GetAttributeValue<int?>("retrycount") ?? 0,
+                        PostponeUntil = e.GetAttributeValue<DateTime?>("postponeuntil"),
+                        Message = message == null ? null : (message.Length > 400 ? message.Substring(0, 400) : message)
+                    });
+                }
+            }
+            return jobs;
         }
 
         // ------------------------------------------------------------------ assemblies

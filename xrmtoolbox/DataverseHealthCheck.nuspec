@@ -2,7 +2,7 @@
 <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
   <metadata>
     <id>Krish8714.DataverseHealthCheck</id>
-    <version>1.2026.12.4</version>
+    <version>1.2026.12.11</version>
     <title>Dataverse Health Check</title>
     <authors>Karthik Ithakota</authors>
     <owners>Krish8714</owners>
@@ -12,9 +12,9 @@
     <iconUrl>https://raw.githubusercontent.com/Krish8714/Dataverse-Health-Check/main/xrmtoolbox/assets/icon256.png</iconUrl>
     <readme>README.md</readme>
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
-    <description>Read-only XrmToolBox tool that scans a Dataverse / Dynamics 365 environment for four common problems: Update steps without filtering attributes, synchronous webhooks and plugins that can call external services, failed or missing alternate keys, and unmanaged customizations in production. Gives a health score, a fix for every finding, and CSV export.</description>
+    <description>Read-only XrmToolBox tool that scans a Dataverse / Dynamics 365 environment for five common problems: Update steps without filtering attributes, synchronous webhooks and plugins that can call external services, failed or missing alternate keys, unmanaged customizations in production, and integration failures (failed, retrying and stuck system jobs, keys inside webhook URLs). Gives a health score, a fix for every finding, and CSV export.</description>
     <summary>Find slow plugin steps, risky synchronous calls, key problems and unmanaged layers in one click.</summary>
-    <releaseNotes>First release: four checks, health score, CSV export.</releaseNotes>
+    <releaseNotes>New Integration health check: failed, retrying and stuck system jobs for webhooks, Service Bus and async plugins; keys inside webhook URLs; unused endpoints.</releaseNotes>
     <copyright>Copyright 2026 Karthik Ithakota</copyright>
     <tags>XrmToolBox Plugins Dataverse Dynamics365 HealthCheck Plugins Performance ALM</tags>
     <dependencies>

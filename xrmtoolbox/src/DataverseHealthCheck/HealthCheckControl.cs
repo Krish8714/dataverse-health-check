@@ -29,6 +29,7 @@ namespace DataverseHealthCheck
         readonly CheckBox _cbSync = Check(CheckNames.SyncExternalCalls, "Synchronous webhooks and plugins that can call out");
         readonly CheckBox _cbKeys = Check(CheckNames.AlternateKeys, "Failed keys and external IDs without a key");
         readonly CheckBox _cbUnmanaged = Check(CheckNames.UnmanagedLayers, "Unmanaged solutions and components");
+        readonly CheckBox _cbIntegration = Check(CheckNames.Integration, "Failed, retrying and stuck system jobs for webhooks, Service Bus and async plugins (last 7 days), keys inside endpoint URLs, unused endpoints");
         readonly CheckBox _cbProd = new CheckBox { Text = "Production environment", AutoSize = true, Checked = false, Margin = new Padding(16, 8, 3, 3) };
         readonly CheckBox _cbInfo = new CheckBox { Text = "Show info rows", AutoSize = true, Checked = false, Margin = new Padding(16, 8, 3, 3) };
         readonly Button _btnRun = new Button { Text = "Run health check", AutoSize = true, BackColor = NavyColor, ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Padding = new Padding(10, 4, 10, 4), Margin = new Padding(3, 3, 8, 3) };
@@ -64,7 +65,7 @@ namespace DataverseHealthCheck
         void BuildLayout()
         {
             var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8, 8, 8, 0), WrapContents = true };
-            top.Controls.AddRange(new Control[] { _btnRun, _btnExport, _cbFilter, _cbSync, _cbKeys, _cbUnmanaged, _cbProd, _cbInfo, _lnkAbout });
+            top.Controls.AddRange(new Control[] { _btnRun, _btnExport, _cbFilter, _cbSync, _cbKeys, _cbUnmanaged, _cbIntegration, _cbProd, _cbInfo, _lnkAbout });
 
             var summary = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(10, 4, 8, 4) };
             summary.Controls.Add(_lblScore);
@@ -114,9 +115,10 @@ namespace DataverseHealthCheck
                 Sync = _cbSync.Checked,
                 Keys = _cbKeys.Checked,
                 Unmanaged = _cbUnmanaged.Checked,
+                Integration = _cbIntegration.Checked,
                 Production = _cbProd.Checked
             };
-            if (!options.Filter && !options.Sync && !options.Keys && !options.Unmanaged)
+            if (!options.Filter && !options.Sync && !options.Keys && !options.Unmanaged && !options.Integration)
             {
                 MessageBox.Show(this, "Select at least one check.", "Dataverse Health Check", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
@@ -130,13 +132,14 @@ namespace DataverseHealthCheck
                 {
                     var reader = new DataverseReader(Service, m => worker.ReportProgress(0, m));
                     var org = reader.OrganizationName();
-                    var snapshot = reader.Read(options.Filter || options.Sync, options.Keys, options.Unmanaged, options.Production);
+                    var snapshot = reader.Read(options.Filter || options.Sync, options.Keys, options.Unmanaged, options.Production, options.Integration);
 
                     var findings = new List<Finding>();
                     if (options.Filter) findings.AddRange(HealthRules.FilteringAttributes(snapshot.Steps));
                     if (options.Sync) findings.AddRange(HealthRules.SyncExternalCalls(snapshot.Steps, snapshot.Assemblies));
                     if (options.Keys) findings.AddRange(HealthRules.AlternateKeys(snapshot.Tables, snapshot.Prefixes));
                     if (options.Unmanaged) findings.AddRange(HealthRules.UnmanagedCustomizations(snapshot.Solutions, snapshot.UnmanagedComponents, options.Production));
+                    if (options.Integration) findings.AddRange(HealthRules.IntegrationHealth(snapshot.Steps, snapshot.Endpoints, snapshot.Jobs, snapshot.ReadAtUtc, snapshot.JobsCapped));
                     findings.AddRange(reader.Warnings.Select(w => new Finding { Severity = Severity.Info, Check = "Tool", Table = "", Component = "Not checked", Detail = w, Fix = "Run the tool as a user with System Customizer or System Administrator." }));
                     args.Result = Tuple.Create(HealthRules.Sort(findings), org + (snapshot.Prefixes.Count > 0 ? "  ·  your prefixes: " + string.Join(", ", snapshot.Prefixes) : ""), snapshot.Steps.Count, snapshot.Tables.Count);
                 },

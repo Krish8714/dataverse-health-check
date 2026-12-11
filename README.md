@@ -57,6 +57,7 @@ A desktop version for people who live in [XrmToolBox](https://www.xrmtoolbox.com
 - Alternate keys whose index failed, and columns that look like external system IDs with no key
 - Unmanaged tables, columns, forms, views, roles, apps and processes, not just unmanaged solutions
 - Update steps filtering on so many columns that the filter does nothing
+- Integration health: failed, retrying and stuck system jobs for webhooks, Service Bus and async plugins, keys inside webhook URLs, and unused endpoints
 
 Install it from the XrmToolBox **Tool Library** (search *Dataverse Health Check*), or [install it manually](xrmtoolbox/README.md#install). Source, tests and details: [`xrmtoolbox/`](xrmtoolbox/README.md).
 
