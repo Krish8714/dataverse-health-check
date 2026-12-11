@@ -11,6 +11,7 @@ namespace DataverseHealthCheck
         public const string SyncExternalCalls = "Synchronous external calls";
         public const string AlternateKeys = "Alternate keys";
         public const string UnmanagedLayers = "Unmanaged customizations";
+        public const string Integration = "Integration health";
     }
 
     public class Finding
@@ -97,6 +98,38 @@ namespace DataverseHealthCheck
         public string Table { get; set; }
     }
 
+    /// <summary>A registered service endpoint: webhook, Service Bus, Event Hub or Event Grid. Its secret (authvalue) is never read.</summary>
+    public class EndpointInfo
+    {
+        public Guid Id { get; set; }
+        public string Name { get; set; }
+        /// <summary>serviceendpoint.contract: 1-6 Service Bus, 7 Event Hub, 8 webhook, 9 Event Grid, 10-11 Microsoft data export.</summary>
+        public int Contract { get; set; }
+        public string Kind { get; set; }
+        /// <summary>Host name only (no path or query string), safe to show in a report.</summary>
+        public string Host { get; set; }
+        /// <summary>True when the registered URL itself carries a key, for example ?code= or sig=.</summary>
+        public bool SecretInUrl { get; set; }
+        public bool IsManaged { get; set; }
+    }
+
+    /// <summary>One system job (asyncoperation) raised by a custom step: an async plugin or a service endpoint call.</summary>
+    public class JobRecord
+    {
+        public Guid StepId { get; set; }
+        /// <summary>asyncoperation.statuscode: 0 waiting for resources, 10 waiting, 20 in progress, 31 failed.</summary>
+        public int Status { get; set; }
+        public DateTime CreatedOn { get; set; }
+        public int RetryCount { get; set; }
+        public DateTime? PostponeUntil { get; set; }
+        public string Message { get; set; }
+    }
+
+    public static class JobStatus
+    {
+        public const int WaitingForResources = 0, Waiting = 10, InProgress = 20, Failed = 31;
+    }
+
     public class EnvironmentSnapshot
     {
         public List<StepInfo> Steps { get; set; } = new List<StepInfo>();
@@ -107,5 +140,10 @@ namespace DataverseHealthCheck
         /// <summary>Customization prefixes of non-Microsoft publishers ("lh", "new", "cr09d"...).</summary>
         public List<string> Prefixes { get; set; } = new List<string>();
         public bool IsProduction { get; set; }
+        public List<EndpointInfo> Endpoints { get; set; } = new List<EndpointInfo>();
+        public List<JobRecord> Jobs { get; set; } = new List<JobRecord>();
+        /// <summary>True when there were more open or failed jobs than the tool reads, so counts are a lower bound.</summary>
+        public bool JobsCapped { get; set; }
+        public DateTime ReadAtUtc { get; set; } = DateTime.UtcNow;
     }
 }
